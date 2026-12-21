@@ -137,7 +137,7 @@ public class Reader extends Transaction {
 	/**
 	 * Checks for uncommitted data and non-repeatable reads
 	 */
-	private void check_query_2(final int tid) {
+	 void check_query_2(final int tid) {
 		double[] tuple = table.getTuple(tid);
 		
 		double check = tuple[LockingTable.DATA_VALUE];

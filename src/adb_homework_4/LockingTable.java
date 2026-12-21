@@ -43,8 +43,9 @@ public class LockingTable {
 	static final long ADDITIONAL_WRITE_COST = 10;
 	
 	Random rand = new Random(123456);
-	int numTuples = 5*THOUSAND*THOUSAND;
-	/** maximum value of data_value attribute*/
+	/** Set > 0 before creating the table to use a smaller table (stress tests with many conflicts). */
+	static int numTuplesOverride = 0;
+	int numTuples = numTuplesOverride > 0 ? numTuplesOverride : 5*THOUSAND*THOUSAND;	/** maximum value of data_value attribute*/
 	double maxValue = 50.0f;
 	/**
 	 * Counts the number of finished tasks. Needs to be atomic, since multiple tasks may write to it concurrently..
@@ -114,11 +115,26 @@ public class LockingTable {
 		}
 		System.out.println("[DONE]");
 	}
-	
+
+	/** Factory for the writer tasks. Task 2-4 override this to plug in their own Writer. */
+	Writer createWriter(int id) {
+		return new Writer(id, this);
+	}
+
+	/** Factory for the reader task. Task 2-4 override this to plug in their own Reader. */
+	Reader createReader() {
+		return new Reader(this);
+	}
+
+	/** Direct access to the semaphore of a tuple, needed by the lock managers of Task 2-4. */
+	Semaphore rowLock(final int tid) {
+		return this.rowLocks[tid];
+	}
+
 	void startWriters(ThreadPoolExecutor executor) {
 		//create them
 		for(int i=0;i<numTasks;i++) {
-			myWriter[i] = new Writer(i, this); 
+			myWriter[i] = createWriter(i);
 		}
 	
 		//start them
@@ -132,7 +148,10 @@ public class LockingTable {
 	/**
 	 * Call this to start the experiment.
 	 */
-	public void run() {		
+	/** Start of the experiment, used to measure when the last writer is done. */
+	volatile long startMillis;
+	public void run() {
+		startMillis = System.currentTimeMillis();
 		if(runReader==false) {
 			System.out.println("Not running reader");
 		}
@@ -144,7 +163,7 @@ public class LockingTable {
 				  (ThreadPoolExecutor) Executors.newFixedThreadPool(numTasks);
 		
 		if(runReader) {
-			Reader r = new Reader(this);   
+			Reader r = createReader();
 			executor.execute((Runnable) r);
 		}
 		
@@ -166,7 +185,7 @@ public class LockingTable {
 		stop = System.currentTimeMillis();
 		System.out.println("[DONE] Task execution after roughly "+(stop-start)+" ms finished: "+tasksFinished+" of "+numTasks);
 	}
-	
+
 	public static void main(String[] args){
 		//Config the infrastructure
 		int isolation_level;
@@ -174,13 +193,17 @@ public class LockingTable {
 		isolation_level = REPEATABLE_READ;
 		//isolation_level = READ_COMMITED;
 		//isolation_level = READ_UN_COMMITED;
-		LockingTable.numTasks = 10;// On my machine 10 tasks is enough plenty of deadlocks for REPEATABLE_READ isolation level. XXX-set it before creating LockingTable
-		
+		LockingTable.numTasks = 10;
+
+		// Optional command line arguments for the experiments:
+		// <isolation level 0..3> <numTasks> <numQueriesPerTask> <runReader true|false>
+		if (args.length > 0) isolation_level = Integer.parseInt(args[0]);
+		if (args.length > 1) LockingTable.numTasks = Integer.parseInt(args[1]);
+		if (args.length > 2) LockingTable.numQueriesPerTask = Integer.parseInt(args[2]);
+
 		//Create DB
 		LockingTable b = new LockingTable(isolation_level);
-
-		//Parameters relevant for experimentation
-		//b.run_reader = false;//set it to true if you want only writers to start.
+		if (args.length > 3) b.runReader = Boolean.parseBoolean(args[3]);
 		b.run();
 	}
 
